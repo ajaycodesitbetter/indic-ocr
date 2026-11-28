@@ -1,0 +1,97 @@
+"""Local OCR and evaluation commands."""
+
+import argparse
+from contextlib import closing
+from dataclasses import asdict
+import json
+from pathlib import Path
+import sys
+
+from pypdfium2 import PdfiumError
+
+from .cascade import pages
+from .dataset import load_dataset, prepare_dataset
+from .eval import evaluate_dataset, evaluate_jsonl
+
+IMAGE_SUFFIXES = {".bmp", ".gif", ".jpeg", ".jpg", ".png", ".tif", ".tiff", ".webp"}
+
+
+def run_document(source: Path, output: Path, vlm=None, model_first: bool = False) -> None:
+    output.mkdir(parents=True, exist_ok=True)
+    messages = set()
+    with (output / "document.md").open("w", encoding="utf-8") as markdown, closing(pages(source, vlm=vlm, model_first=model_first)) as stream:
+        for page in stream:
+            number = page["page"]
+            if number > 1:
+                markdown.write("\n---\n\n")
+            markdown.write(f"## Page {number}\n\n{page['text']}\n")
+            (output / f"page-{number:04d}.json").write_text(
+                json.dumps(page, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
+            )
+            routing = page.get("routing")
+            if routing and routing["status"] == "failed":
+                print(f"{source}: page {number}: {routing['error']}", file=sys.stderr)
+            for region in page["regions"]:
+                for attempt in region["attempts"]:
+                    if message := attempt.get("message"):
+                        key = attempt["engine"], attempt["status"], message
+                        if routing and routing["status"] == "failed" and attempt["status"] == "failed":
+                            continue  # The page-level error already identifies the failed step.
+                        if key not in messages:
+                            print(f"{source}: page {number}: {key[0]} {key[1]}: {message}",
+                                  file=sys.stderr)
+                            messages.add(key)
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="indic-ocr")
+    commands = parser.add_subparsers(dest="command", required=True)
+    run = commands.add_parser("run", help="extract text from a PDF, image, or image directory")
+    run.add_argument("input", type=Path)
+    run.add_argument("--out", type=Path, required=True)
+    run.add_argument("--vlm", choices=["none", "paddleocr-vl"], default="none",
+                     help="Tier 2 model (paddleocr-vl needs a GPU and the vlm extra)")
+    run.add_argument("--model-first", action="store_true",
+                     help="read with the Tier 2 model first and use Tesseract as the fallback")
+    prepare = commands.add_parser("prepare-eval", help="prepare a local evaluation ZIP")
+    prepare.add_argument("archive", type=Path)
+    prepare.add_argument("--mapping", type=Path, required=True)
+    prepare.add_argument("--out", type=Path, required=True)
+    score = commands.add_parser("eval", help="score predictions against a dataset or a JSONL manifest")
+    score.add_argument("manifest", type=Path)
+    score.add_argument("--predictions", type=Path)
+    args = parser.parse_args(argv)
+
+    vlm = None
+    if args.command == "run" and args.vlm == "paddleocr-vl":
+        from .vlm_paddle import PaddleOCRVL
+        vlm = PaddleOCRVL()
+    try:
+        if args.command == "prepare-eval":
+            prepare_dataset(args.archive, args.mapping, args.out)
+        elif args.command == "eval":
+            if args.predictions is None:
+                result = evaluate_jsonl(args.manifest)
+            else:
+                result = asdict(evaluate_dataset(load_dataset(args.manifest), args.predictions))
+            print(json.dumps(result, indent=2))
+        elif args.input.is_dir():
+            images = sorted(path for path in args.input.iterdir()
+                            if path.is_file() and path.suffix.lower() in IMAGE_SUFFIXES)
+            if not images:
+                raise ValueError("input directory has no supported images")
+            for image in images:
+                run_document(image, args.out / image.name, vlm, args.model_first)
+        else:
+            run_document(args.input, args.out, vlm, args.model_first)
+    except PdfiumError as exc:
+        print(f"indic-ocr: {args.input}: {exc}", file=sys.stderr)
+        return 1
+    except (OSError, ValueError, TypeError, OverflowError) as exc:
+        print(f"indic-ocr: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

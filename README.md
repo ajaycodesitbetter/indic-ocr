@@ -1,0 +1,171 @@
+# Indic OCR
+
+> **Status: unreleased, local only.** Not published anywhere. MIT licensed, see [Licence](#licence).
+
+Indic OCR is a local Python 3.9 CLI for PDFs and scanned images, with a structural quality gate for Hindi and mixed Hindi–English text.
+
+```sh
+python3.9 -m venv .venv39
+. .venv39/bin/activate
+python -m pip install -e '.[test]'
+indic-ocr run input.pdf --out results
+indic-ocr eval pages.jsonl
+python -m pytest -q
+```
+
+The initial dependency download needs network access once. OCR and evaluation
+run offline. With a staged wheelhouse, install entirely offline using
+`python -m pip install --no-index --find-links "$WHEELHOUSE" 'indic-ocr[test]'`.
+That command expects the Indic OCR wheel and the runtime and test dependency
+wheels in `$WHEELHOUSE`. To install from the checkout offline, use
+`python -m pip install --no-index --find-links "$WHEELHOUSE" -e '.[test]'` with
+a wheelhouse that also includes the Python 3.9 build dependencies.
+
+`run` accepts a PDF, a Pillow-readable image, or a directory of supported images (BMP, GIF, JPEG, PNG, TIFF, WebP). Images in a directory are processed in filename order, each in its own output subdirectory. Every document has a `document.md` and one `page-NNNN.json` per page or image frame. Use a fresh output directory when the inputs or page counts change.
+
+## Hindi scoreboard (20 pages)
+
+All systems read the same 20 Hindi page images and are scored against the same reference text. Lower is better. CER is character error rate, WER is word error rate, both over the whole set (14,149 reference characters, 2,520 reference words).
+
+| Rank | System | CER | WER | Speed | Notes |
+| --- | --- | --- | --- | --- | --- |
+| 1 | PaddleOCR-VL 1.6 | **0.379** | 0.481 | ~12.5 s/page, T4 GPU | 1024 max new tokens, float16, no truncated pages. Apache-2.0. |
+| 2 | WigtnOCR-2B (Qwen3-VL-2B) | 0.424 | 0.607 | ~55-120 s/page, T4 GPU | Some pages hit the 1024-token cap. Trained for Korean, English and Chinese, so Hindi is untrained. Apache-2.0 per its card. |
+| 3 | Tesseract `hin+eng` (this repo's Tier 1) | 0.426 | 0.608 | 17-32 s/page, VM CPU | Tesseract 4.1.1 with `tessdata_fast` (4.1.0 language data). Peak 123-206 MiB per page. The baseline to beat. |
+| 4 | PaddleOCR-VL 0.9B (earlier version), 512 tokens | 0.428 | 0.575 | n/a | 10 of 20 pages truncated. At 1024 tokens it scored worse (CER 0.512, WER 0.687, 3 truncated). |
+| 5 | Arjuna-OCR (detector + recogniser only) | 0.478 | 0.534 | ~3 s/page, T4 GPU | Fastest. Its AGPL-3.0 layout model was not used. Best WER after PaddleOCR-VL 1.6 and the 0.9B run, but a worse CER than Tesseract. |
+| 6 | OpenDoc-0.1B | 3.872 | 4.050 | ~72 min total | Chinese and English only. It invented text on Hindi pages. Not usable for Hindi. |
+| n/a | Falcon-OCR | none | none | n/a | Could not run. Its FlexAttention path crashes on the free T4. No Hindi support claimed. |
+| 7 | TeleOCR | 1.469 | 1.437 | n/a | Chinese and English only. 13 of 20 pages hit the token cap. Its repository has no licence file, although it is tagged Apache-2.0. Not usable for Hindi. |
+| n/a | OvisOCR2 | none | none | n/a | Not run. It needs vLLM, which was not available on the free T4 setup. Its model card names no Hindi. |
+
+CERs above 1 (OpenDoc, TeleOCR) mean the model produced more wrong text than the page holds.
+
+### Read these caveats before quoting any number
+
+- **Only 20 pages.** Differences of a few points are within the noise of a set this small. Treat the order of ranks 2 to 4 as a tie.
+- **One dataset, one kind of page.** The pages are noisy older scans, not clean modern print. A model with a high clean-print claim can score worse here. Do not assume the order holds elsewhere.
+- **Free hardware only.** The vendor models ran on a free Google Colab T4, and speeds depend on that queue and runtime. Tesseract ran on the 945 MB Oracle VM (2 vCPUs). Speeds are not a controlled comparison.
+- **Vendor models run as-is.** No fine-tuning and no prompt search beyond what was needed to make each model run (for example `sdpa` attention, float16, `use_cache=True`, a 2400 px page thumbnail, 1024 max new tokens). Scores could move with other settings. The 0.9B model got worse when the token limit was raised, which shows how sensitive the setup is.
+- **Two scorers.** The Tesseract numbers come from `indic-ocr eval` and an independent scorer, which agreed. The vendor model numbers come from the Colab run's own scorer on the same pages, and have not been re-run through `indic-ocr eval` here. Normalisation may differ slightly.
+- **Truncation.** Some systems hit the generation limit on long pages. Truncated pages are counted in the score, not removed.
+- **No error bars** and no repeat runs.
+
+## Reproduce the Tesseract baseline
+
+The vendor runs happened in Colab notebooks and are not part of this repository. The Tesseract baseline is reproducible with `scripts/baseline_tesseract.sh` on any host with Tesseract and the `hin` and `eng` traineddata.
+
+```sh
+python3.9 -m venv .venv39 && . .venv39/bin/activate
+python -m pip install -e '.[test]'
+tesseract --list-langs        # must list eng and hin
+indic-ocr prepare-eval hindi-eval20.zip --mapping hindi20-mapping.json --out hindi20
+scripts/baseline_tesseract.sh hindi20 baseline-out
+cat baseline-out/eval.json | head
+```
+
+The script runs `indic-ocr run` on each page image, writes one prediction per page, and scores them with `indic-ocr eval`. Expect CER about 0.426 and WER about 0.608. The dataset ZIP and its mapping are not in this repository, see below. To score another engine, write one UTF-8 text file per page named `ID.txt` into a directory and run `indic-ocr eval hindi20 --predictions DIR`. Scoring rules are in [docs/scoring.md](docs/scoring.md).
+
+## Routing and output
+
+- **Tier 0** uses PDFium text rectangles and embedded raster image bounds for region-level triage. Each region records a usable, empty, or suspicious text layer. The legacy-font heuristic checks for known font names such as Kruti Dev combined with missing Devanagari letters, private-use characters, and a narrow set of punctuation and casing patterns. It can miss legacy mappings and flag genuine text. Image regions on mixed pages are OCR candidates. OCR lines mostly covered by accepted native text are suppressed. PDFs with no extracted text go through whole-page OCR.
+- **Tier 1** runs Tesseract `hin+eng` and groups TSV word rows into lines. Missing Tesseract, `hin`, or `eng` produces a skip message on stderr and in JSON. The Python dependencies include no Tesseract binary or traineddata.
+- **Tier 2** exposes the `VLMTier` interface with `StubVLM` as the default. Its skip also appears in provenance. A failed, empty, or gate-rejected escalation preserves the first available lines. Regions where every tier yields no lines have a null selection. Output may be incomplete even when the CLI successfully writes its reports.
+- Each page records per-region attempts and their engine, tier, status, and gate checks. Every emitted line also has an engine and tier. Boxes are `[left, top, right, bottom]` in page-relative pixels with a top-left origin and exclusive right and bottom edges. PDF coordinates use the displayed page rotation and a nominal 300 DPI. Image pixel dimensions are retained after applying EXIF orientation. The reported image DPI is derived from approximately square metadata, rounded to an integer, or assumed to be 300 for OCR. A plugin can return a null box.
+- Output uses simple top-to-bottom, left-to-right geometry. Cropped text rectangles can share boxes across lines. Image bounds can include illustrations, and mixed pages made from vector outlines can escape scan detection. Markdown is a text export with page boundaries. Raster OCR is capped at 24 million pixels per page and runs one region at a time.
+
+## Memory acceptance
+
+The observed peak was 301 MiB of sampled process-tree RSS including Tesseract,
+with host swap enabled. The observer sampled Linux `/proc` about every 5 ms.
+No cgroup peak was measured. Sampling can double-count shared resident pages
+and miss short peaks between samples. The large-raster case was tested with
+one page only. [Memory results and waiver](specs/001-pdf-routing-hindi-eval/acceptance-memory.md)
+
+## Quality checks
+
+The gate evaluates NFC text. Recorded offsets are zero-based Unicode code-point positions in that normalized text. Each check is available independently in the JSON.
+
+| Check | Rule |
+| --- | --- |
+| Nonempty | Requires at least one non-whitespace character. |
+| Orphaned matras | A dependent Devanagari vowel sign must follow a consonant, allowing an optional nukta and preceding vowel signs. |
+| Stray viramas | Requires a preceding consonant, optionally with nukta. A virama can join to another consonant or terminate a syllable at a boundary. A directly following mark or independent Devanagari vowel is flagged, and a following ZWJ or ZWNJ must lead to a consonant. |
+| Replacement characters | Flags every U+FFFD. |
+| Script ratio | Measures Devanagari letters divided by letters across scripts. When a usable native region fails another check, its ratio provides a weak expectation for escalated candidates from that region. A deviation greater than 0.35 fails. Without an expectation or letters, the verdict is null. |
+
+The gate measures structural plausibility. Correctly encoded wrong words, numbers, or omissions can pass. See [scoring rules](docs/scoring.md) for transcription-based evaluation.
+
+## Hindi evaluation dataset
+
+The 20-page evaluation ZIP is kept outside the repository and is excluded
+from version control. Run `prepare-eval` with the ZIP and its local mapping
+to write a dataset manifest with attribution to Merkel-Hilf and Peshcherova
+(DOI `10.11588/data/EGOKEI`, CC BY 4.0). See the
+[evaluation quickstart](specs/001-pdf-routing-hindi-eval/quickstart.md).
+
+## Limits
+
+- Tier 2 (the vision-language model tier) is a stub. The scoreboard shows that a model such as PaddleOCR-VL 1.6 beats Tesseract on these pages, but no model is wired into the CLI yet.
+- Evaluated on 20 Hindi pages only. There is no held-out set, no English-only or mixed-script set, and no handwriting.
+- The structural quality gate checks plausibility, not correctness. Correctly encoded wrong words pass.
+- Reading order is simple top-to-bottom, left-to-right. No table or multi-column layout.
+- Memory was measured with host swap on. The swap-off run was skipped by decision (see Memory acceptance).
+- The offline Python 3.9 install from a full source-build wheelhouse is unverified (task T001 is open).
+- Tested on Python 3.9 on Oracle Linux 9 only.
+- PyMuPDF (AGPL-3.0) and MinerU are deliberately not used.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). Copyright (c) 2026 Ajay Mathuriya. The project is still unpublished. `pyproject.toml` keeps the `Private :: Do Not Upload` classifier so it cannot be pushed to PyPI by accident, remove it when you decide to release.
+
+The runtime and test dependencies are permissive (see the table below). The evaluation data is CC BY 4.0 and must keep its attribution to Merkel-Hilf and Peshcherova, DOI `10.11588/data/EGOKEI`. It is not part of this repository. Model weights keep their own licences: PaddleOCR-VL 1.6 is Apache-2.0, Arjuna-OCR is Apache-2.0 but its layout model is AGPL-3.0 and is not used, and TeleOCR has no licence file.
+
+## Verified Python 3.9 environment and licences
+
+| Component | Version | Licence | Source |
+| --- | --- | --- | --- |
+| CPython | 3.9.25 | PSF | [Python](https://www.python.org/) via Oracle Linux RPM |
+| Pillow | 11.3.0 | MIT-CMU with bundled library notices | [Pillow](https://github.com/python-pillow/Pillow) |
+| pypdfium2 | 5.15.2 | Apache-2.0 or BSD-3-Clause, with separate notices | [pypdfium2](https://github.com/pypdfium2-team/pypdfium2) |
+| PDFium | 159.0.8149.0 | BSD-3-Clause with bundled third-party notices | [PDFium](https://pdfium.googlesource.com/pdfium/) bundled in pypdfium2 |
+| pytest | 8.4.2 | MIT | [pytest](https://github.com/pytest-dev/pytest) |
+| ReportLab | 5.1.0 | BSD-3-Clause | [ReportLab](https://www.reportlab.com/) |
+| Tesseract RPM | 4.1.1-11.el9_9 | Apache-2.0 | [Tesseract](https://github.com/tesseract-ocr/tesseract) |
+| Tesseract `eng` and `hin` RPMs | 4.1.0-5.el9_6 | Apache-2.0 | [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) |
+
+The supplied venv includes ReportLab 5.1.0, whose import requires Python 3.10.
+The tests generate PDFs with PDFium. The verified pytest dependencies are
+exceptiongroup 1.3.2 (MIT), iniconfig 2.1.0 (MIT), packaging 26.3
+(Apache-2.0 or BSD-2-Clause), pluggy 1.6.0 (MIT), Pygments 2.21.0
+(BSD-2-Clause), tomli 2.5.0 (MIT), and typing_extensions 4.16.0 (PSF-2.0).
+
+The pypdfium2 distribution keeps notices in
+`pypdfium2-5.15.2.dist-info/licenses/`, including a separate CC BY 4.0
+notice. Its `BUILD_LICENSES/` directory includes PDFium's notice and bundled
+third-party notices for components such as FreeType, HarfBuzz, ICU,
+libjpeg-turbo, and libpng. A Python 3.9 probe verified text rectangle extraction,
+image bounds through two nested forms, and grayscale rendering. The project
+wheel built locally with Hatchling 1.33.0 (MIT) on Python 3.12 and installed
+offline on Python 3.9 with cached runtime and test wheels. A complete
+Python 3.9 source-build wheelhouse still needs verification.
+
+### Tesseract traineddata
+
+Run the following from the repository root or set `TESSDATA_PREFIX` to a
+writable local directory before running it. The engine and language pack
+licences are in `/usr/share/licenses/tesseract/LICENSE` and
+`/usr/share/licenses/tesseract-tessdata-doc/LICENSE` on Oracle Linux.
+
+```sh
+export TESSDATA_PREFIX="${TESSDATA_PREFIX:-$PWD/tessdata}"
+mkdir -p "$TESSDATA_PREFIX"
+cp /usr/share/tesseract/tessdata/eng.traineddata \
+   /usr/share/tesseract/tessdata/hin.traineddata "$TESSDATA_PREFIX/"
+tesseract --list-langs
+```
+
+| Staged file | SHA-256 |
+| --- | --- |
+| `eng.traineddata` | `7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2` |
+| `hin.traineddata` | `4c73ffc59d497c186b19d1e90f5d721d678ea6b2e277b719bee4e2af12271825` |

@@ -1,0 +1,18 @@
+[project]
+name = "indic-ocr"
+version = "0.1.0"
+requires-python = ">=3.9"
+license = {text = "MIT"}
+classifiers = ["Private :: Do Not Upload"]
+dependencies = ["pypdfium2>=5.15.2,<6", "Pillow>=11.3,<12"]
+
+[project.optional-dependencies]
+test = ["pytest>=8.4.2,<9"]
+vlm = ["torch", "transformers>=5"]
+
+[project.scripts]
+indic-ocr = "indic_ocr.cli:main"
+
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
