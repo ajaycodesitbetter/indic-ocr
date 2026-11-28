@@ -1,6 +1,6 @@
 # Indic OCR
 
-> **Status: unreleased, local only.** Not published anywhere. MIT licensed, see [Licence](#licence).
+> **Status: public, MIT licensed, work in progress.** See [Licence](#licence).
 
 Indic OCR is a local Python 3.9 CLI for PDFs and scanned images, with a structural quality gate for Hindi and mixed Hindi–English text.
 
