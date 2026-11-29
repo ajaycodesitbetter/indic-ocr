@@ -51,6 +51,29 @@ CERs above 1 (OpenDoc, TeleOCR) mean the model produced more wrong text than the
 - **Truncation.** Some systems hit the generation limit on long pages. Truncated pages are counted in the score, not removed.
 - **No error bars** and no repeat runs.
 
+## Pipeline results with the Tier 2 model (Kaggle T4)
+
+Run through this repository's own pipeline (`indic-ocr run --vlm paddleocr-vl --model-first --lang auto`) and scored with `indic-ocr eval`. One private Kaggle GPU run, 38 pages in 10.6 minutes including setup and model download.
+
+| Set | Tesseract tier | PaddleOCR-VL 1.6 | Gate-escalated mix |
+| --- | --- | --- | --- |
+| Hindi, 20 pages (CER / WER) | 0.426 / 0.608 | **0.378 / 0.494** | 0.381 / 0.535 |
+| English, 18 Wikisource pages (micro CER) | 0.210 (`--lang auto`), 0.278 (`hin+eng`) | **0.182** | 0.210 |
+
+"Gate-escalated mix" means: keep the Tesseract result when the quality gate passes, and use the model only on pages that fail it. On Hindi the gate failed 13 of 20 pages, so the model ran on 65% of pages for almost the same CER as running it on all of them. On English the gate passed all 18 pages, so nothing was escalated. The gate checks Devanagari structure (matras, viramas, script ratio), so it cannot see ordinary English recognition errors. An English-aware check is future work.
+
+Fixes found while measuring: line output now keeps each engine's reading order (a global top-to-bottom sort interleaved the columns of two-column pages and inflated English CER from about 0.20 to 0.28), and `--lang auto` uses English-only Tesseract when a page has almost no Devanagari, because adding the Hindi model made English pages worse.
+
+English evaluation pages: 18 English Wikisource pages. Scans are public domain except two pages (CC BY-SA 3.0); ground truth text is CC BY-SA 4.0 by Wikisource contributors. The data is not part of this repository. Only three pages were checked by eye, running headers are left out of the ground truth, and footnotes are appended, so some English error is reading order and not recognition.
+
+## Storage and search
+
+`indic-ocr store DB SOURCE OUTPUT_DIR` imports a run into SQLite (documents, per-run pages and lines, raw and normalised text, a needs-review flag). A re-run never overwrites an earlier run; the newest passing result is the selected one. `indic-ocr search DB "text"` runs a full-text search over the selected pages and `indic-ocr export DB out.jsonl` writes them out.
+
+## Design inspiration
+
+The per-page routing, cascade with fallback and resumable page-by-page processing follow patterns seen in other open-source projects, among them r-uben/socr (MIT), misbahsy/doc-router (MIT) and tensorlakeai/OpenIngest (Apache-2.0). No code was copied from them.
+
 ## Reproduce the Tesseract baseline
 
 The vendor runs happened in Colab notebooks and are not part of this repository. The Tesseract baseline is reproducible with `scripts/baseline_tesseract.sh` on any host with Tesseract and the `hin` and `eng` traineddata.
@@ -106,7 +129,7 @@ to write a dataset manifest with attribution to Merkel-Hilf and Peshcherova
 
 ## Limits
 
-- Tier 2 (the vision-language model tier) is a stub. The scoreboard shows that a model such as PaddleOCR-VL 1.6 beats Tesseract on these pages, but no model is wired into the CLI yet.
+- Tier 2 (PaddleOCR-VL 1.6) is wired in behind `--vlm paddleocr-vl` but needs a CUDA GPU and the `vlm` extra, so it is verified only on a Kaggle T4. It returns lines without boxes.
 - Evaluated on 20 Hindi pages only. There is no held-out set, no English-only or mixed-script set, and no handwriting.
 - The structural quality gate checks plausibility, not correctness. Correctly encoded wrong words pass.
 - Reading order is simple top-to-bottom, left-to-right. No table or multi-column layout.
