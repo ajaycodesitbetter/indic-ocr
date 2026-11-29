@@ -53,6 +53,16 @@ def main(argv=None) -> int:
                      help="Tier 2 model (paddleocr-vl needs a GPU and the vlm extra)")
     run.add_argument("--model-first", action="store_true",
                      help="read with the Tier 2 model first and use Tesseract as the fallback")
+    store_cmd = commands.add_parser("store", help="import run output into a SQLite database")
+    store_cmd.add_argument("db", type=Path)
+    store_cmd.add_argument("source", type=Path, help="the original PDF or image")
+    store_cmd.add_argument("output", type=Path, help="the indic-ocr run output directory")
+    find = commands.add_parser("search", help="full-text search a database")
+    find.add_argument("db", type=Path)
+    find.add_argument("query")
+    export = commands.add_parser("export", help="export the selected page results as JSONL")
+    export.add_argument("db", type=Path)
+    export.add_argument("out", type=Path)
     prepare = commands.add_parser("prepare-eval", help="prepare a local evaluation ZIP")
     prepare.add_argument("archive", type=Path)
     prepare.add_argument("--mapping", type=Path, required=True)
@@ -67,6 +77,17 @@ def main(argv=None) -> int:
         from .vlm_paddle import PaddleOCRVL
         vlm = PaddleOCRVL()
     try:
+        if args.command in {"store", "search", "export"}:
+            from . import store
+            db = store.connect(args.db)
+            if args.command == "store":
+                print(f"run {store.import_run(db, args.source, args.output)} imported")
+            elif args.command == "search":
+                for doc, page, run, snippet, name in store.search(db, args.query):
+                    print(f"{name} p{page} (run {run}): {snippet}")
+            else:
+                store.export_jsonl(db, args.out)
+            return 0
         if args.command == "prepare-eval":
             prepare_dataset(args.archive, args.mapping, args.out)
         elif args.command == "eval":
