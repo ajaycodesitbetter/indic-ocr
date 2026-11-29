@@ -64,7 +64,7 @@ def main(argv=None) -> int:
     export = commands.add_parser("export", help="export the selected page results as JSONL")
     export.add_argument("db", type=Path)
     export.add_argument("out", type=Path)
-    run.add_argument("--lang", choices=["hin+eng", "eng", "hin"], default="hin+eng",
+    run.add_argument("--lang", choices=["hin+eng", "eng", "hin", "auto"], default="hin+eng",
                      help="Tesseract language set; eng is better on English-only documents")
     prepare = commands.add_parser("prepare-eval", help="prepare a local evaluation ZIP")
     prepare.add_argument("archive", type=Path)

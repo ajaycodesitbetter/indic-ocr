@@ -117,7 +117,8 @@ def _process(number, frame, regions, load_image, dpi, dpi_source, ocr, vlm,
         if line.conf is None:
             del entry["conf"]
         lines.append((line.box or region.box, entry))
-    lines.sort(key=lambda item: (item[0][1], item[0][0]))
+    # No global sort: regions arrive in reading order and each engine returns its own
+    # reading order, so sorting by y then x would interleave the columns of a page.
     result = [line for _, line in lines]
     page = {"page": number, "width": frame[2], "height": frame[3], "dpi": dpi,
             "dpi_source": dpi_source, "box_units": "pixels", "box_origin": "top-left",

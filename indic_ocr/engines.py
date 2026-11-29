@@ -39,7 +39,7 @@ class TierUnavailable(RuntimeError):
 
 class Tesseract:
     def __init__(self, lang: str = "hin+eng"):
-        if lang not in {"hin+eng", "eng", "hin"}:
+        if lang not in {"hin+eng", "eng", "hin", "auto"}:
             raise ValueError(f"unsupported language set: {lang}")
         self.lang = lang
         self.binary = shutil.which("tesseract")
@@ -61,16 +61,29 @@ class Tesseract:
             raise TierUnavailable("Tesseract executable is missing")
         if not self.checked:
             languages = set(self._run("--list-langs").splitlines())
-            missing = sorted(set(self.lang.split("+")) - languages)
+            needed = {"hin", "eng"} if self.lang == "auto" else set(self.lang.split("+"))
+            missing = sorted(needed - languages)
             if missing:
                 raise TierUnavailable(f"Tesseract traineddata missing: {', '.join(missing)}")
             self.checked = True
+
+    def _auto(self, path: Path, dpi: int, origin: tuple[int, int]) -> list[Line]:
+        mixed = parse_tsv(self._run(str(path), "stdout", "-l", "hin+eng", "--dpi", str(dpi), "tsv"), origin)
+        text = "".join(line.text for line in mixed)
+        letters = [char for char in text if char.isalpha()]
+        devanagari = sum(ud.name(char, "").startswith("DEVANAGARI") for char in letters)
+        # With almost no Devanagari the page is English: the Hindi model only adds errors.
+        if letters and devanagari / len(letters) >= 0.02:
+            return mixed
+        return parse_tsv(self._run(str(path), "stdout", "-l", "eng", "--dpi", str(dpi), "tsv"), origin)
 
     def recognize(self, image: Image.Image, dpi: int, origin: tuple[int, int]) -> list[Line]:
         self.prepare()
         with tempfile.TemporaryDirectory(prefix="indic-ocr-") as tmp:
             path = Path(tmp) / "region.png"
             image.save(path)
+            if self.lang == "auto":
+                return self._auto(path, dpi, origin)
             mixed = parse_tsv(self._run(str(path), "stdout", "-l", self.lang, "--dpi", str(dpi), "tsv"), origin)
             if self.lang != "hin+eng":
                 return mixed
@@ -90,6 +103,14 @@ class Tesseract:
                     best = candidate
             mixed[index] = best
         return mixed
+
+
+def _score(lines: list[Line]) -> float:
+    """Length-weighted mean confidence: a cheap way to compare two readings of one region."""
+    total = sum(len(line.text) for line in lines if line.conf is not None)
+    if not total:
+        return 0.0
+    return sum(len(line.text) * line.conf for line in lines if line.conf is not None) / total
 
 
 def parse_tsv(tsv: str, origin: tuple[int, int] = (0, 0)) -> list[Line]:
