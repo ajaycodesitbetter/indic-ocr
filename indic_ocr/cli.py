@@ -16,10 +16,11 @@ from .eval import evaluate_dataset, evaluate_jsonl
 IMAGE_SUFFIXES = {".bmp", ".gif", ".jpeg", ".jpg", ".png", ".tif", ".tiff", ".webp"}
 
 
-def run_document(source: Path, output: Path, vlm=None, model_first: bool = False) -> None:
+def run_document(source: Path, output: Path, vlm=None, model_first: bool = False,
+                 lang: str = "hin+eng") -> None:
     output.mkdir(parents=True, exist_ok=True)
     messages = set()
-    with (output / "document.md").open("w", encoding="utf-8") as markdown, closing(pages(source, vlm=vlm, model_first=model_first)) as stream:
+    with (output / "document.md").open("w", encoding="utf-8") as markdown, closing(pages(source, vlm=vlm, model_first=model_first, lang=lang)) as stream:
         for page in stream:
             number = page["page"]
             if number > 1:
@@ -63,6 +64,8 @@ def main(argv=None) -> int:
     export = commands.add_parser("export", help="export the selected page results as JSONL")
     export.add_argument("db", type=Path)
     export.add_argument("out", type=Path)
+    run.add_argument("--lang", choices=["hin+eng", "eng", "hin"], default="hin+eng",
+                     help="Tesseract language set; eng is better on English-only documents")
     prepare = commands.add_parser("prepare-eval", help="prepare a local evaluation ZIP")
     prepare.add_argument("archive", type=Path)
     prepare.add_argument("--mapping", type=Path, required=True)
@@ -102,9 +105,9 @@ def main(argv=None) -> int:
             if not images:
                 raise ValueError("input directory has no supported images")
             for image in images:
-                run_document(image, args.out / image.name, vlm, args.model_first)
+                run_document(image, args.out / image.name, vlm, args.model_first, args.lang)
         else:
-            run_document(args.input, args.out, vlm, args.model_first)
+            run_document(args.input, args.out, vlm, args.model_first, args.lang)
     except PdfiumError as exc:
         print(f"indic-ocr: {args.input}: {exc}", file=sys.stderr)
         return 1

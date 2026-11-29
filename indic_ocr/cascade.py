@@ -181,8 +181,8 @@ def _render_pdf(page, scale):
         yield raster
 
 
-def pages(path: Path, *, vlm=None, model_first=False):
-    ocr = Tesseract()
+def pages(path: Path, *, vlm=None, model_first=False, lang: str = "hin+eng"):
+    ocr = Tesseract(lang)
     vlm = StubVLM() if vlm is None else vlm
     if path.suffix.lower() == ".pdf":
         with pdfium.PdfDocument(path) as document:

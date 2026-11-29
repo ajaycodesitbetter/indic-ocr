@@ -694,3 +694,9 @@ def test_paddle_vlm_is_unavailable_without_torch():
         pytest.skip("torch is installed")
     with pytest.raises(TierUnavailable):
         PaddleOCRVL().prepare()
+
+
+def test_tesseract_rejects_unknown_language_set():
+    import pytest
+    with pytest.raises(ValueError):
+        Tesseract("fra")

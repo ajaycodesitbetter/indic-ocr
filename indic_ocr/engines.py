@@ -38,7 +38,10 @@ class TierUnavailable(RuntimeError):
 
 
 class Tesseract:
-    def __init__(self):
+    def __init__(self, lang: str = "hin+eng"):
+        if lang not in {"hin+eng", "eng", "hin"}:
+            raise ValueError(f"unsupported language set: {lang}")
+        self.lang = lang
         self.binary = shutil.which("tesseract")
         self.checked = False
 
@@ -58,7 +61,7 @@ class Tesseract:
             raise TierUnavailable("Tesseract executable is missing")
         if not self.checked:
             languages = set(self._run("--list-langs").splitlines())
-            missing = sorted({"hin", "eng"} - languages)
+            missing = sorted(set(self.lang.split("+")) - languages)
             if missing:
                 raise TierUnavailable(f"Tesseract traineddata missing: {', '.join(missing)}")
             self.checked = True
@@ -68,7 +71,9 @@ class Tesseract:
         with tempfile.TemporaryDirectory(prefix="indic-ocr-") as tmp:
             path = Path(tmp) / "region.png"
             image.save(path)
-            mixed = parse_tsv(self._run(str(path), "stdout", "-l", "hin+eng", "--dpi", str(dpi), "tsv"), origin)
+            mixed = parse_tsv(self._run(str(path), "stdout", "-l", self.lang, "--dpi", str(dpi), "tsv"), origin)
+            if self.lang != "hin+eng":
+                return mixed
             try:
                 english = parse_tsv(self._run(str(path), "stdout", "-l", "eng", "--dpi", str(dpi), "tsv"), origin)
             except (RuntimeError, OSError, subprocess.TimeoutExpired, ValueError):
