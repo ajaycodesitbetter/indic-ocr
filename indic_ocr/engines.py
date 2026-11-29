@@ -13,7 +13,7 @@ import tempfile
 from typing import Optional
 import unicodedata as ud
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 Box = tuple[int, int, int, int]
 
@@ -38,11 +38,13 @@ class TierUnavailable(RuntimeError):
 
 
 class Tesseract:
-    def __init__(self, lang: str = "hin+eng", min_confidence: Optional[float] = None):
+    def __init__(self, lang: str = "hin+eng", min_confidence: Optional[float] = None,
+                 autocontrast: bool = False):
         if lang not in {"hin+eng", "eng", "hin", "auto"}:
             raise ValueError(f"unsupported language set: {lang}")
         self.lang = lang
         self.min_confidence = min_confidence
+        self.autocontrast = autocontrast
         self.binary = shutil.which("tesseract")
         self.checked = False
 
@@ -82,7 +84,8 @@ class Tesseract:
         self.prepare()
         with tempfile.TemporaryDirectory(prefix="indic-ocr-") as tmp:
             path = Path(tmp) / "region.png"
-            image.save(path)
+            # Optional: stretch a faded scan to full contrast (grayscale, 1% clipped each end).
+            (ImageOps.autocontrast(image.convert("L"), cutoff=1) if self.autocontrast else image).save(path)
             if self.lang == "auto":
                 return self._auto(path, dpi, origin)
             mixed = parse_tsv(self._run(str(path), "stdout", "-l", self.lang, "--dpi", str(dpi), "tsv"), origin)

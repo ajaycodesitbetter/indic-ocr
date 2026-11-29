@@ -17,11 +17,12 @@ IMAGE_SUFFIXES = {".bmp", ".gif", ".jpeg", ".jpg", ".png", ".tif", ".tiff", ".we
 
 
 def run_document(source: Path, output: Path, vlm=None, model_first: bool = False,
-                 lang: str = "hin+eng", min_confidence=None) -> None:
+                 lang: str = "hin+eng", min_confidence=None,
+                 autocontrast: bool = False) -> None:
     output.mkdir(parents=True, exist_ok=True)
     messages = set()
     with (output / "document.md").open("w", encoding="utf-8") as markdown, closing(pages(source, vlm=vlm, model_first=model_first, lang=lang,
-                                             min_confidence=min_confidence)) as stream:
+                                             min_confidence=min_confidence, autocontrast=autocontrast)) as stream:
         for page in stream:
             number = page["page"]
             if number > 1:
@@ -69,6 +70,8 @@ def main(argv=None) -> int:
                      help="Tesseract language set; eng is better on English-only documents")
     run.add_argument("--min-confidence", type=float, default=None, metavar="N",
                      help="fail the quality gate when mean Tesseract word confidence is below N (0-100) so the page escalates to the next tier")
+    run.add_argument("--autocontrast", action="store_true",
+                     help="stretch the contrast of each image before Tesseract reads it (helps faded Hindi scans)")
     prepare = commands.add_parser("prepare-eval", help="prepare a local evaluation ZIP")
     prepare.add_argument("archive", type=Path)
     prepare.add_argument("--mapping", type=Path, required=True)
@@ -108,9 +111,11 @@ def main(argv=None) -> int:
             if not images:
                 raise ValueError("input directory has no supported images")
             for image in images:
-                run_document(image, args.out / image.name, vlm, args.model_first, args.lang, args.min_confidence)
+                run_document(image, args.out / image.name, vlm, args.model_first, args.lang, args.min_confidence,
+                         args.autocontrast)
         else:
-            run_document(args.input, args.out, vlm, args.model_first, args.lang, args.min_confidence)
+            run_document(args.input, args.out, vlm, args.model_first, args.lang, args.min_confidence,
+                         args.autocontrast)
     except PdfiumError as exc:
         print(f"indic-ocr: {args.input}: {exc}", file=sys.stderr)
         return 1

@@ -192,8 +192,8 @@ def _render_pdf(page, scale):
 
 
 def pages(path: Path, *, vlm=None, model_first=False, lang: str = "hin+eng",
-          min_confidence: Optional[float] = None):
-    ocr = Tesseract(lang, min_confidence)
+          min_confidence: Optional[float] = None, autocontrast: bool = False):
+    ocr = Tesseract(lang, min_confidence, autocontrast)
     vlm = StubVLM() if vlm is None else vlm
     if path.suffix.lower() == ".pdf":
         with pdfium.PdfDocument(path) as document:
