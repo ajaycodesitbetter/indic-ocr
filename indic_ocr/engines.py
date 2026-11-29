@@ -38,10 +38,11 @@ class TierUnavailable(RuntimeError):
 
 
 class Tesseract:
-    def __init__(self, lang: str = "hin+eng"):
+    def __init__(self, lang: str = "hin+eng", min_confidence: Optional[float] = None):
         if lang not in {"hin+eng", "eng", "hin", "auto"}:
             raise ValueError(f"unsupported language set: {lang}")
         self.lang = lang
+        self.min_confidence = min_confidence
         self.binary = shutil.which("tesseract")
         self.checked = False
 
@@ -111,6 +112,15 @@ def _score(lines: list[Line]) -> float:
     if not total:
         return 0.0
     return sum(len(line.text) * line.conf for line in lines if line.conf is not None) / total
+
+
+def mean_confidence(lines: list[Line]) -> Optional[float]:
+    """Length-weighted mean word confidence of a reading, or None when there are no scores."""
+    scored = [line for line in lines if line.conf is not None]
+    total = sum(len(line.text) for line in scored)
+    if not total:
+        return None
+    return sum(len(line.text) * line.conf for line in scored) / total
 
 
 def parse_tsv(tsv: str, origin: tuple[int, int] = (0, 0)) -> list[Line]:

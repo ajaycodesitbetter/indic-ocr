@@ -700,3 +700,10 @@ def test_tesseract_rejects_unknown_language_set():
     import pytest
     with pytest.raises(ValueError):
         Tesseract("fra")
+
+
+def test_mean_confidence_is_length_weighted():
+    from indic_ocr.engines import Line, mean_confidence
+    lines = [Line("aaaa", None, 100.0), Line("bb", None, 40.0), Line("c", None, None)]
+    assert abs(mean_confidence(lines) - (4 * 100 + 2 * 40) / 6) < 1e-9
+    assert mean_confidence([Line("x")]) is None

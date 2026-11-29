@@ -8,7 +8,7 @@ from typing import Optional
 from PIL import Image, ImageOps
 import pypdfium2 as pdfium
 
-from .engines import StubVLM, Tesseract, TierUnavailable
+from .engines import StubVLM, Tesseract, TierUnavailable, mean_confidence
 from .pdf import DPI, MAX_PIXELS, PDFPage, Region
 from .quality import area, check, intersection, native_coverage
 
@@ -26,10 +26,18 @@ def _region_result(region, ocr, vlm, image, dpi, model_first=False):
     attempts = []
     selected = None
     expected_ratio = None
+    recognizers = {}
 
     def record(engine, tier, lines):
         nonlocal selected
         gate = check("\n".join(line.text for line in lines), expected_ratio)
+        floor = getattr(recognizers.get(engine), "min_confidence", None)
+        observed = mean_confidence(lines) if floor is not None else None
+        if observed is not None:
+            # Opt-in check: Tesseract word confidence also catches English errors, which the
+            # Devanagari structure checks cannot see.
+            gate["checks"]["confidence"] = {"passed": observed >= floor, "observed": observed, "minimum": floor}
+            gate["passed"] = gate["passed"] and observed >= floor
         attempt = {"engine": engine, "tier": tier, "gate": gate, "status": "completed"}
         attempts.append(attempt)
         if lines and (selected is None or gate["passed"]):
@@ -43,6 +51,7 @@ def _region_result(region, ocr, vlm, image, dpi, model_first=False):
                 return selected, attempts
             expected_ratio = attempts[0]["gate"]["checks"]["script_ratio"]["observed"]
 
+    recognizers = {"tesseract": ocr, "vlm": vlm}
     engines = [("tesseract", 1, ocr), ("vlm", 2, vlm)]
     if model_first and not isinstance(vlm, StubVLM):
         engines.reverse()  # a real model reads first, Tesseract is the fallback
@@ -182,8 +191,9 @@ def _render_pdf(page, scale):
         yield raster
 
 
-def pages(path: Path, *, vlm=None, model_first=False, lang: str = "hin+eng"):
-    ocr = Tesseract(lang)
+def pages(path: Path, *, vlm=None, model_first=False, lang: str = "hin+eng",
+          min_confidence: Optional[float] = None):
+    ocr = Tesseract(lang, min_confidence)
     vlm = StubVLM() if vlm is None else vlm
     if path.suffix.lower() == ".pdf":
         with pdfium.PdfDocument(path) as document:
