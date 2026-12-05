@@ -4,14 +4,30 @@
 
 Indic OCR is a local Python 3.9 CLI for PDFs and scanned images, with a structural quality gate for Hindi and mixed Hindi–English text.
 
+## Quick start
+
+Needs Python 3.9 or newer and Tesseract 4 or 5 with the `hin` and `eng` language data (on Ubuntu or Debian: `sudo apt install tesseract-ocr tesseract-ocr-hin`). Checked end to end on Python 3.10 and Tesseract 4.1.1.
+
 ```sh
-python3.9 -m venv .venv39
-. .venv39/bin/activate
+git clone https://github.com/ajaycodesitbetter/indic-ocr && cd indic-ocr
+python3 -m venv .venv && . .venv/bin/activate
 python -m pip install -e '.[test]'
-indic-ocr run input.pdf --out results
-indic-ocr eval pages.jsonl
+tesseract --list-langs                      # must list eng and hin
+
+indic-ocr run page.jpg --out out            # image, PDF, or a folder of images
+cat out/page.jpg/document.md                # the text; page-0001.json has lines, engines, gate checks
+indic-ocr store ocr.db page.jpg out/page.jpg
+indic-ocr search ocr.db "संदेह"              # full-text search over stored pages
+indic-ocr export ocr.db pages.jsonl
 python -m pytest -q
 ```
+
+Without a system Tesseract, download `hin.traineddata` and `eng.traineddata` from
+[tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) into a folder, copy Tesseract's `configs/tsv` file next to them
+(`mkdir -p tessdata/configs`; the file ships with the Tesseract package, for example in `/usr/share/tesseract-ocr/4.00/tessdata/configs/`)
+and run `export TESSDATA_PREFIX=$PWD/tessdata`. Without the `configs/tsv` file the run prints `invalid Tesseract TSV header` and writes empty pages.
+
+Other commands: `indic-ocr eval pages.jsonl` scores predictions against reference text.
 
 The initial dependency download needs network access once. OCR and evaluation
 run offline. With a staged wheelhouse, install entirely offline using
