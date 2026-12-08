@@ -84,6 +84,25 @@ Fixes found while measuring: line output now keeps each engine's reading order (
 
 English evaluation pages: 18 English Wikisource pages. Scans are public domain except two pages (CC BY-SA 3.0); ground truth text is CC BY-SA 4.0 by Wikisource contributors. The data is not part of this repository. Only three pages were checked by eye, running headers are left out of the ground truth, and footnotes are appended, so some English error is reading order and not recognition.
 
+## Skewed and badly lit scans
+
+Whole-page scans are straightened (up to 15 degrees) and flattened for uneven lighting before Tesseract reads them. Clean pages pass through untouched. Use `--no-preprocess` to turn this off. Line boxes on a straightened page refer to the straightened image.
+
+`python scripts/messy_eval.py` renders synthetic English pages and measures character error rate (CER) on four variants (4 pages each, Tesseract `eng`):
+
+| Variant | Before | After |
+| --- | --- | --- |
+| clean | 0.000 | 0.000 |
+| 8 degree skew | 0.992 | 0.000 |
+| uneven lighting | 0.356 | 0.000 |
+| skew + lighting | 0.975 | 0.000 |
+
+These are synthetic pages with a clean font, so treat them as a regression check, not a real-world accuracy claim.
+
+## Failures are loud
+
+A page with no text, a failed OCR step, or a failed quality gate gets a `WARNING (indic-ocr)` line in `document.md`, a `warnings` list in its page JSON, a message on stderr, and the command exits with code 2.
+
 ## Storage and search
 
 `indic-ocr store DB SOURCE OUTPUT_DIR` imports a run into SQLite (documents, per-run pages and lines, raw and normalised text, a needs-review flag). A re-run never overwrites an earlier run; the newest passing result is the selected one. `indic-ocr search DB "text"` runs a full-text search over the selected pages and `indic-ocr export DB out.jsonl` writes them out.
