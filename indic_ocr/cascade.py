@@ -9,6 +9,7 @@ from PIL import Image, ImageOps
 import pypdfium2 as pdfium
 
 from .engines import StubVLM, Tesseract, TierUnavailable, mean_confidence
+from .preprocess import clean_scan
 from .pdf import DPI, MAX_PIXELS, PDFPage, Region
 from .quality import area, check, intersection, native_coverage
 
@@ -22,7 +23,7 @@ class PageRoutingRecord:
     error: Optional[str] = None
 
 
-def _region_result(region, ocr, vlm, image, dpi, model_first=False):
+def _region_result(region, ocr, vlm, image, dpi, model_first=False, preprocess=True):
     attempts = []
     selected = None
     expected_ratio = None
@@ -60,6 +61,9 @@ def _region_result(region, ocr, vlm, image, dpi, model_first=False):
             recognizer.prepare()
             raster = image()
             if region.box == (0, 0, *raster.size):
+                if preprocess:
+                    # Whole-page reads only: line boxes then refer to the straightened page.
+                    raster = clean_scan(raster)
                 lines = recognizer.recognize(raster, dpi, region.box[:2])
             else:
                 with raster.crop(region.box) as crop:
@@ -74,7 +78,7 @@ def _region_result(region, ocr, vlm, image, dpi, model_first=False):
 
 
 def _process(number, frame, regions, load_image, dpi, dpi_source, ocr, vlm,
-             routing=None, inspection_error=None, model_first=False):
+             routing=None, inspection_error=None, model_first=False, preprocess=True):
     raster = None
     raster_error = None
 
@@ -101,7 +105,7 @@ def _process(number, frame, regions, load_image, dpi, dpi_source, ocr, vlm,
             except Exception as exc:
                 raise ValueError(f"native inspection failed: {inspection_error}; {exc}") from exc
         for region in regions:
-            selected, attempts = _region_result(region, ocr, vlm, image, max(1, round(dpi)), model_first)
+            selected, attempts = _region_result(region, ocr, vlm, image, max(1, round(dpi)), model_first, preprocess)
             if routing and routing.route == "ocr" and region.status != "usable":
                 issue = _ocr_issue(attempts)
                 if issue and routing.status != "failed":
@@ -133,11 +137,29 @@ def _process(number, frame, regions, load_image, dpi, dpi_source, ocr, vlm,
             "dpi_source": dpi_source, "box_units": "pixels", "box_origin": "top-left",
             "lines": result, "text": "\n".join(line["text"] for line in result),
             "regions": provenance}
+    warnings = _warnings(result, provenance)
+    if routing and routing.status == "failed":
+        warnings.append(f"OCR step failed: {routing.error}")
+    if warnings:
+        page["warnings"] = warnings
     if routing:
         record = asdict(routing)
         page["page"] = record.pop("page")
         page["routing"] = record
     return page
+
+
+def _warnings(lines, provenance):
+    """Reasons a reader should not trust this page's text without looking at it."""
+    found = []
+    if not lines:
+        found.append("no text found on this page")
+    for region in provenance:
+        chosen = region["selected"]
+        if chosen and chosen["gate"] and not chosen["gate"]["passed"]:
+            failed = [name for name, check in chosen["gate"]["checks"].items() if check["passed"] is False]
+            found.append(f"quality gate failed ({', '.join(failed) or 'unknown check'}) in region {list(region['box'])}")
+    return found
 
 
 def _ocr_issue(attempts):
@@ -192,7 +214,8 @@ def _render_pdf(page, scale):
 
 
 def pages(path: Path, *, vlm=None, model_first=False, lang: str = "hin+eng",
-          min_confidence: Optional[float] = None, autocontrast: bool = False):
+          min_confidence: Optional[float] = None, autocontrast: bool = False,
+          preprocess: bool = True):
     ocr = Tesseract(lang, min_confidence, autocontrast)
     vlm = StubVLM() if vlm is None else vlm
     if path.suffix.lower() == ".pdf":
@@ -207,7 +230,7 @@ def pages(path: Path, *, vlm=None, model_first=False, lang: str = "hin+eng",
                         result = _process(number, evidence.frame, regions,
                                           lambda: _render_pdf(page, evidence.scale),
                                           evidence.dpi, "rendered", ocr, vlm, routing,
-                                          evidence.inspection_error, model_first)
+                                          evidence.inspection_error, model_first, preprocess)
                 except (pdfium.PdfiumError, ValueError, OverflowError) as exc:
                     raise ValueError(f"{path}: page {number}: {exc}") from exc
                 yield result
@@ -232,4 +255,4 @@ def pages(path: Path, *, vlm=None, model_first=False, lang: str = "hin+eng",
 
             yield _process(index + 1, frame, [Region(frame)], load, dpi,
                            "image metadata" if has_dpi else "assumed", ocr, vlm,
-                           model_first=model_first)
+                           model_first=model_first, preprocess=preprocess)

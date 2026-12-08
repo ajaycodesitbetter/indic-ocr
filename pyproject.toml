@@ -4,7 +4,8 @@ version = "0.1.0"
 requires-python = ">=3.9"
 license = {text = "MIT"}
 classifiers = ["Private :: Do Not Upload"]
-dependencies = ["pypdfium2>=5.15.2,<6", "Pillow>=11.3,<12"]
+dependencies = ["pypdfium2>=5.15.2,<6", "Pillow>=11.3,<12",
+                "numpy>=1.26", "opencv-python-headless>=4.9"]
 
 [project.optional-dependencies]
 test = ["pytest>=8.4.2,<9"]

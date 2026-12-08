@@ -123,7 +123,8 @@ def test_scan_and_missing_binary(tmp_path, monkeypatch, capsys):
     make_pdf(source, scan=scan)
     monkeypatch.setattr("indic_ocr.engines.shutil.which", lambda _: None)
     output = tmp_path / "out"
-    assert main(["run", str(source), "--out", str(output)]) == 0
+    assert main(["run", str(source), "--out", str(output)]) == 2  # no text: loud failure
+    assert "WARNING (indic-ocr): no text found" in (output / "document.md").read_text(encoding="utf-8")
     page = json.loads((output / "page-0001.json").read_text())
     region, = page["regions"]
     assert region["box"] == [0, 0, 600, 600]
@@ -395,7 +396,7 @@ def test_pdf_routes_in_cli_order_and_continues_after_failure(tmp_path, monkeypat
     monkeypatch.setattr(Tesseract, "prepare", lambda self: None)
     monkeypatch.setattr(Tesseract, "recognize", recognize)
     out = tmp_path / "out"
-    assert main(["run", str(source), "--out", str(out)]) == 0
+    assert main(["run", str(source), "--out", str(out)]) == 2  # failed and empty pages flag the run
     files = sorted(out.glob("page-*.json"))
     assert [file.name for file in files] == [f"page-{i:04d}.json" for i in range(1, 5)]
     pages = [json.loads(file.read_text(encoding="utf-8")) for file in files]
@@ -416,8 +417,11 @@ def test_pdf_routes_in_cli_order_and_continues_after_failure(tmp_path, monkeypat
     assert pages[3]["routing"]["error"] is None
     assert "भारत English" in files[2].read_text(encoding="utf-8")
     markdown = (out / "document.md").read_text(encoding="utf-8")
-    assert markdown == ("## Page 1\n\nReadable English\n\n---\n\n## Page 2\n\n7\n"
-                        "\n---\n\n## Page 3\n\nभारत English\n\n---\n\n## Page 4\n\n\n")
+    warn2 = ("> **WARNING (indic-ocr): OCR step failed: tesseract failed: injected OCR failure. "
+             "Check this page by hand.**\n\n")
+    warn4 = "> **WARNING (indic-ocr): no text found on this page. Check this page by hand.**\n\n"
+    assert markdown == ("## Page 1\n\nReadable English\n\n---\n\n## Page 2\n\n" + warn2 + "7\n"
+                        "\n---\n\n## Page 3\n\nभारत English\n\n---\n\n## Page 4\n\n" + warn4 + "\n")
     assert "page 2:" in capsys.readouterr().err
     assert calls == [(492, 375), (600, 600), (600, 600)]
 
@@ -639,7 +643,7 @@ def test_repeated_render_failure_keeps_native_text_and_reports_each_page(tmp_pat
     monkeypatch.setattr(pdfium.PdfPage, "render", fail_render)
     monkeypatch.setattr(Tesseract, "prepare", lambda self: None)
     out = tmp_path / "out"
-    assert main(["run", str(path), "--out", str(out)]) == 0
+    assert main(["run", str(path), "--out", str(out)]) == 2
     stderr = capsys.readouterr().err
     for number in (1, 2):
         page = json.loads((out / f"page-{number:04d}.json").read_text(encoding="utf-8"))

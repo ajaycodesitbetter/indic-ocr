@@ -18,16 +18,24 @@ IMAGE_SUFFIXES = {".bmp", ".gif", ".jpeg", ".jpg", ".png", ".tif", ".tiff", ".we
 
 def run_document(source: Path, output: Path, vlm=None, model_first: bool = False,
                  lang: str = "hin+eng", min_confidence=None,
-                 autocontrast: bool = False) -> None:
+                 autocontrast: bool = False, preprocess: bool = True) -> int:
+    """Write document.md and page JSON; return how many pages carry a warning."""
     output.mkdir(parents=True, exist_ok=True)
     messages = set()
+    flagged = 0
     with (output / "document.md").open("w", encoding="utf-8") as markdown, closing(pages(source, vlm=vlm, model_first=model_first, lang=lang,
-                                             min_confidence=min_confidence, autocontrast=autocontrast)) as stream:
+                                             min_confidence=min_confidence, autocontrast=autocontrast,
+                                             preprocess=preprocess)) as stream:
         for page in stream:
             number = page["page"]
             if number > 1:
                 markdown.write("\n---\n\n")
-            markdown.write(f"## Page {number}\n\n{page['text']}\n")
+            markdown.write(f"## Page {number}\n\n")
+            if page.get("warnings"):
+                flagged += 1
+                markdown.write(f"> **WARNING (indic-ocr): {'; '.join(page['warnings'])}. Check this page by hand.**\n\n")
+                print(f"{source}: page {number}: WARNING: {'; '.join(page['warnings'])}", file=sys.stderr)
+            markdown.write(f"{page['text']}\n")
             (output / f"page-{number:04d}.json").write_text(
                 json.dumps(page, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
             )
@@ -44,6 +52,7 @@ def run_document(source: Path, output: Path, vlm=None, model_first: bool = False
                             print(f"{source}: page {number}: {key[0]} {key[1]}: {message}",
                                   file=sys.stderr)
                             messages.add(key)
+    return flagged
 
 
 def main(argv=None) -> int:
@@ -72,6 +81,8 @@ def main(argv=None) -> int:
                      help="fail the quality gate when mean Tesseract word confidence is below N (0-100) so the page escalates to the next tier")
     run.add_argument("--autocontrast", action="store_true",
                      help="stretch the contrast of each image before Tesseract reads it (helps faded Hindi scans)")
+    run.add_argument("--no-preprocess", action="store_true",
+                     help="skip the automatic deskew and lighting cleanup of whole-page scans")
     prepare = commands.add_parser("prepare-eval", help="prepare a local evaluation ZIP")
     prepare.add_argument("archive", type=Path)
     prepare.add_argument("--mapping", type=Path, required=True)
@@ -82,6 +93,7 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
 
     vlm = None
+    flagged = 0
     if args.command == "run" and args.vlm == "paddleocr-vl":
         from .vlm_paddle import PaddleOCRVL
         vlm = PaddleOCRVL()
@@ -110,12 +122,15 @@ def main(argv=None) -> int:
                             if path.is_file() and path.suffix.lower() in IMAGE_SUFFIXES)
             if not images:
                 raise ValueError("input directory has no supported images")
-            for image in images:
-                run_document(image, args.out / image.name, vlm, args.model_first, args.lang, args.min_confidence,
-                         args.autocontrast)
+            flagged = sum(run_document(image, args.out / image.name, vlm, args.model_first, args.lang,
+                                       args.min_confidence, args.autocontrast, not args.no_preprocess)
+                          for image in images)
         else:
-            run_document(args.input, args.out, vlm, args.model_first, args.lang, args.min_confidence,
-                         args.autocontrast)
+            flagged = run_document(args.input, args.out, vlm, args.model_first, args.lang, args.min_confidence,
+                                   args.autocontrast, not args.no_preprocess)
+        if flagged:
+            print(f"indic-ocr: {flagged} page(s) need review (see WARNING lines and document.md)", file=sys.stderr)
+            return 2
     except PdfiumError as exc:
         print(f"indic-ocr: {args.input}: {exc}", file=sys.stderr)
         return 1
