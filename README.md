@@ -67,6 +67,24 @@ CERs above 1 (OpenDoc, TeleOCR) mean the model produced more wrong text than the
 - **Truncation.** Some systems hit the generation limit on long pages. Truncated pages are counted in the score, not removed.
 - **No error bars** and no repeat runs.
 
+## Held-out check (182 pages)
+
+The 20-page scoreboard is a subset of the heiDATA printed Devanagari ground truth (same DOI, CC BY 4.0). This check runs the two main engines on 190 pages from that source which are not in the scoreboard. The model stopped at a 50-minute budget after 182 pages, so the comparison is paired on the same 182 pages; the 8 pages it did not reach are `saktidharasukla1930_03` to `_10`. One free Colab T4 run, about 81 minutes in total.
+
+| Engine | CER | WER |
+| --- | --- | --- |
+| PaddleOCR-VL 1.6 (`--model-first --lang auto`) | **0.380** | **0.576** |
+| Tesseract `hin+eng` | 0.446 | 0.695 |
+
+Per page the model wins 141, Tesseract wins 32, and 9 tie. That is 6.6 points lower CER, about 15% fewer character errors. The model is worse on two books: giridharadasa (0.589 vs 0.422, 12 pages) and jnanadasa (0.455 vs 0.436, 10 pages).
+
+Caveats:
+
+- Single run, no error bars.
+- Same publisher and era as the scoreboard (Naval Kishore Press letterpress, 1890-1955; Hindi, Sanskrit, Braj and Awadhi mix), so this says nothing about modern print.
+- The model ran as-is (1024 max new tokens, no tuning), about 16 s/page on the T4 once loaded.
+- Ground truth is human transcription from heiDATA (CC BY 4.0, DOI `10.11588/DATA/EGOKEI`); the data is not part of this repository.
+
 ## Pipeline results with the Tier 2 model (Kaggle T4)
 
 Run through this repository's own pipeline (`indic-ocr run --vlm paddleocr-vl --model-first --lang auto`) and scored with `indic-ocr eval`. One private Kaggle GPU run, 38 pages in 10.6 minutes including setup and model download.
@@ -167,7 +185,7 @@ to write a dataset manifest with attribution to Merkel-Hilf and Peshcherova
 ## Limits
 
 - Tier 2 (PaddleOCR-VL 1.6) is wired in behind `--vlm paddleocr-vl` but needs a CUDA GPU and the `vlm` extra, so it is verified only on a Kaggle T4. It returns lines without boxes.
-- Evaluated on 20 Hindi pages only. There is no held-out set, no English-only or mixed-script set, and no handwriting.
+- The main scoreboard is 20 Hindi pages; the held-out check above adds 182 unseen pages from the same source. There is no mixed-script set and no handwriting.
 - The structural quality gate checks plausibility, not correctness. Correctly encoded wrong words pass.
 - Reading order is simple top-to-bottom, left-to-right. No table or multi-column layout.
 - Memory was measured with host swap on. The swap-off run was skipped by decision (see Memory acceptance).
