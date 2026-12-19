@@ -90,7 +90,28 @@ def main(argv=None) -> int:
     score = commands.add_parser("eval", help="score predictions against a dataset or a JSONL manifest")
     score.add_argument("manifest", type=Path)
     score.add_argument("--predictions", type=Path)
+    serve = commands.add_parser("serve", help="run the HTTP service (needs the serve extra)")
+    serve.add_argument("--host", default="127.0.0.1", help="bind address; use 0.0.0.0 inside a container")
+    serve.add_argument("--port", type=int, default=8000)
+    serve.add_argument("--max-pages", type=int, default=20, help="most pages one request may read")
+    serve.add_argument("--max-upload-mb", type=int, default=25, help="largest upload accepted")
     args = parser.parse_args(argv)
+
+    if args.command == "serve":
+        try:
+            import uvicorn
+        except ImportError:
+            print("indic-ocr: the serve extra is not installed "
+                  "(python -m pip install 'indic-ocr[serve]')", file=sys.stderr)
+            return 1
+        from .service import create_app
+        if args.max_pages < 1 or args.max_upload_mb < 1:
+            print("indic-ocr: --max-pages and --max-upload-mb must be positive", file=sys.stderr)
+            return 1
+        uvicorn.run(create_app(max_pages=args.max_pages,
+                               max_upload_bytes=args.max_upload_mb * 1024 * 1024),
+                    host=args.host, port=args.port)
+        return 0
 
     vlm = None
     flagged = 0
