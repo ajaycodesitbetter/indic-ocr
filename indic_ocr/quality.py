@@ -22,7 +22,17 @@ def matra(char: str) -> bool:
     return ud.name(char, "").startswith("DEVANAGARI VOWEL SIGN ")
 
 
-def check(text: str, expected_devanagari_ratio: Optional[float] = None) -> dict:
+# A page of real Hindi read by any OCR engine carries a few stray viramas and orphaned
+# matras: on a 24-page public set every page had between one and seven of them, including
+# pages with a 0.02 character error rate. Failing a page on a single defect therefore fails
+# every page and tells a reader nothing. The structural verdict is a rate instead, and the
+# ceiling is a noise control, not a detector: at 0.5 percent of letters it clears the
+# cleanest pages and still flags four of the six worst ones on that set.
+MAX_DEFECT_RATE = 0.005
+
+
+def check(text: str, expected_devanagari_ratio: Optional[float] = None,
+          max_defect_rate: float = MAX_DEFECT_RATE) -> dict:
     """Check NFC text; offsets index that normalized string."""
     text = ud.normalize("NFC", text)
     orphaned, stray, replacements = [], [], []
@@ -68,7 +78,15 @@ def check(text: str, expected_devanagari_ratio: Optional[float] = None) -> dict:
             "observed": ratio, "expected": expected_devanagari_ratio, "tolerance": 0.35,
         },
     }
-    return {"passed": all(item["passed"] is not False for item in checks.values()), "checks": checks}
+    defects = len(orphaned) + len(stray)
+    rate = defects / len(letters) if letters else (1.0 if defects else 0.0)
+    structural = rate <= max_defect_rate
+    checks["structural_defect_rate"] = {"passed": structural, "defects": defects,
+                                        "letters": len(letters), "rate": round(rate, 4),
+                                        "maximum": max_defect_rate}
+    passed = all(item["passed"] is not False for name, item in checks.items()
+                 if name not in ("orphaned_matras", "stray_viramas"))
+    return {"passed": passed and structural, "checks": checks}
 
 
 def classify(text: str, legacy_font: bool = False) -> tuple[str, Optional[str]]:
