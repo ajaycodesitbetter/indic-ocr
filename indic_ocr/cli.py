@@ -18,14 +18,14 @@ IMAGE_SUFFIXES = {".bmp", ".gif", ".jpeg", ".jpg", ".png", ".tif", ".tiff", ".we
 
 def run_document(source: Path, output: Path, vlm=None, model_first: bool = False,
                  lang: str = "hin+eng", min_confidence=None,
-                 autocontrast: bool = False, preprocess: bool = True) -> int:
+                 autocontrast: bool = False, preprocess: bool = True, crosscheck=None) -> int:
     """Write document.md and page JSON; return how many pages carry a warning."""
     output.mkdir(parents=True, exist_ok=True)
     messages = set()
     flagged = 0
     with (output / "document.md").open("w", encoding="utf-8") as markdown, closing(pages(source, vlm=vlm, model_first=model_first, lang=lang,
                                              min_confidence=min_confidence, autocontrast=autocontrast,
-                                             preprocess=preprocess)) as stream:
+                                             preprocess=preprocess, crosscheck=crosscheck)) as stream:
         for page in stream:
             number = page["page"]
             if number > 1:
@@ -83,6 +83,8 @@ def main(argv=None) -> int:
                      help="stretch the contrast of each image before Tesseract reads it (helps faded Hindi scans)")
     run.add_argument("--no-preprocess", action="store_true",
                      help="skip the automatic deskew and lighting cleanup of whole-page scans")
+    run.add_argument("--crosscheck-model", type=Path, default=None, metavar="DIR",
+                     help="read each page again with the PaddleOCR Devanagari model in DIR (needs the crosscheck extra) and flag the pages the two engines disagree on")
     prepare = commands.add_parser("prepare-eval", help="prepare a local evaluation ZIP")
     prepare.add_argument("archive", type=Path)
     prepare.add_argument("--mapping", type=Path, required=True)
@@ -114,7 +116,15 @@ def main(argv=None) -> int:
         return 0
 
     vlm = None
+    crosscheck = None
     flagged = 0
+    if args.command == "run" and getattr(args, "crosscheck_model", None):
+        from .crosscheck import CrosscheckUnavailable, DevanagariRecognizer
+        try:
+            crosscheck = DevanagariRecognizer(args.crosscheck_model)
+        except CrosscheckUnavailable as exc:
+            print(f"indic-ocr: {exc}", file=sys.stderr)
+            return 1
     if args.command == "run" and args.vlm == "paddleocr-vl":
         from .vlm_paddle import PaddleOCRVL
         vlm = PaddleOCRVL()
@@ -144,11 +154,12 @@ def main(argv=None) -> int:
             if not images:
                 raise ValueError("input directory has no supported images")
             flagged = sum(run_document(image, args.out / image.name, vlm, args.model_first, args.lang,
-                                       args.min_confidence, args.autocontrast, not args.no_preprocess)
+                                       args.min_confidence, args.autocontrast, not args.no_preprocess,
+                                       crosscheck)
                           for image in images)
         else:
             flagged = run_document(args.input, args.out, vlm, args.model_first, args.lang, args.min_confidence,
-                                   args.autocontrast, not args.no_preprocess)
+                                   args.autocontrast, not args.no_preprocess, crosscheck)
         if flagged:
             print(f"indic-ocr: {flagged} page(s) need review (see WARNING lines and document.md)", file=sys.stderr)
             return 2

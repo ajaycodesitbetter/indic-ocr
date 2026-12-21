@@ -8,10 +8,11 @@ from typing import Optional
 from PIL import Image, ImageOps
 import pypdfium2 as pdfium
 
-from .engines import StubVLM, Tesseract, TierUnavailable, mean_confidence
+from .engines import Line, StubVLM, Tesseract, TierUnavailable, mean_confidence
 from .preprocess import clean_scan
 from .pdf import DPI, MAX_PIXELS, PDFPage, Region
 from .quality import area, check, intersection, native_coverage
+from .crosscheck import check_page as crosscheck_page
 
 
 @dataclass(frozen=True)
@@ -78,7 +79,8 @@ def _region_result(region, ocr, vlm, image, dpi, model_first=False, preprocess=T
 
 
 def _process(number, frame, regions, load_image, dpi, dpi_source, ocr, vlm,
-             routing=None, inspection_error=None, model_first=False, preprocess=True):
+             routing=None, inspection_error=None, model_first=False, preprocess=True,
+             crosscheck=None):
     raster = None
     raster_error = None
 
@@ -138,6 +140,20 @@ def _process(number, frame, regions, load_image, dpi, dpi_source, ocr, vlm,
             "lines": result, "text": "\n".join(line["text"] for line in result),
             "regions": provenance}
     warnings = _warnings(result, provenance)
+    if crosscheck is not None:
+        try:
+            raster = image()
+            if preprocess:
+                # Line boxes refer to the straightened page, so crop from the same cleaned raster.
+                raster = clean_scan(raster)
+        except Exception:
+            raster = None
+        if raster is not None:
+            boxes = [Line(entry["text"], tuple(entry["box"]) if entry.get("box") else None) for entry in result]
+            verdict = crosscheck_page(raster, boxes, crosscheck)
+            page["crosscheck"] = {"agreement": verdict.agreement, "flagged": verdict.flagged}
+            if verdict.flagged:
+                warnings.append(f"a second engine disagrees with this page (agreement {verdict.agreement:.2f})")
     if routing and routing.status == "failed":
         warnings.append(f"OCR step failed: {routing.error}")
     if warnings:
@@ -215,7 +231,7 @@ def _render_pdf(page, scale):
 
 def pages(path: Path, *, vlm=None, model_first=False, lang: str = "hin+eng",
           min_confidence: Optional[float] = None, autocontrast: bool = False,
-          preprocess: bool = True):
+          preprocess: bool = True, crosscheck=None):
     ocr = Tesseract(lang, min_confidence, autocontrast)
     vlm = StubVLM() if vlm is None else vlm
     if path.suffix.lower() == ".pdf":
@@ -230,7 +246,7 @@ def pages(path: Path, *, vlm=None, model_first=False, lang: str = "hin+eng",
                         result = _process(number, evidence.frame, regions,
                                           lambda: _render_pdf(page, evidence.scale),
                                           evidence.dpi, "rendered", ocr, vlm, routing,
-                                          evidence.inspection_error, model_first, preprocess)
+                                          evidence.inspection_error, model_first, preprocess, crosscheck)
                 except (pdfium.PdfiumError, ValueError, OverflowError) as exc:
                     raise ValueError(f"{path}: page {number}: {exc}") from exc
                 yield result
@@ -255,4 +271,4 @@ def pages(path: Path, *, vlm=None, model_first=False, lang: str = "hin+eng",
 
             yield _process(index + 1, frame, [Region(frame)], load, dpi,
                            "image metadata" if has_dpi else "assumed", ocr, vlm,
-                           model_first=model_first, preprocess=preprocess)
+                           model_first=model_first, preprocess=preprocess, crosscheck=crosscheck)

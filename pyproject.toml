@@ -9,6 +9,7 @@ dependencies = ["pypdfium2>=5.15.2,<6", "Pillow>=11.3,<12",
 
 [project.optional-dependencies]
 test = ["pytest>=8.4.2,<9", "fastapi>=0.115", "httpx>=0.27", "python-multipart>=0.0.9"]
+crosscheck = ["onnxruntime>=1.18", "pyyaml>=6"]
 vlm = ["torch", "transformers>=5"]
 serve = ["fastapi>=0.115", "uvicorn[standard]>=0.30", "python-multipart>=0.0.9"]
 

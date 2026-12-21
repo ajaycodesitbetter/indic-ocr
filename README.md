@@ -121,6 +121,19 @@ These are synthetic pages with a clean font, so treat them as a regression check
 
 A page with no text, a failed OCR step, or a failed quality gate gets a `WARNING (indic-ocr)` line in `document.md`, a `warnings` list in its page JSON, a message on stderr, and the command exits with code 2.
 
+## A second engine on the same page
+
+A quality gate built from layout and confidence cannot see a page that is wrong everywhere at once. Passing each page through a second, unrelated recognizer can: Tesseract and PaddleOCR's Devanagari model fail on different lines, so a page the two disagree on is worth a look even when both are confident.
+
+    pip install 'indic-ocr[crosscheck]'
+    mkdir crosscheck-model && cd crosscheck-model
+    curl -LO https://huggingface.co/PaddlePaddle/devanagari_PP-OCRv5_mobile_rec_onnx/resolve/main/inference.onnx
+    curl -LO https://huggingface.co/PaddlePaddle/devanagari_PP-OCRv5_mobile_rec_onnx/resolve/main/inference.yml
+
+    indic-ocr run page.jpg --out out --crosscheck-model crosscheck-model
+
+Each page JSON then carries `crosscheck: {"agreement": 0.96, "flagged": false}` and a flagged page also gets a warning. The model is 7.9 MB, runs on the CPU through onnxruntime, and is Apache-2.0. On the 24-page Hindi set, agreement below 0.85 flagged 12 of 24 pages and caught all 7 pages at a character error rate of 0.2 or worse, with no page at a character error rate below 0.1 flagged. It is off by default: it adds about 60% to the time per page and needs the extra download.
+
 ## Storage and search
 
 `indic-ocr store DB SOURCE OUTPUT_DIR` imports a run into SQLite (documents, per-run pages and lines, raw and normalised text, a needs-review flag). A re-run never overwrites an earlier run; the newest passing result is the selected one. `indic-ocr search DB "text"` runs a full-text search over the selected pages and `indic-ocr export DB out.jsonl` writes them out.
