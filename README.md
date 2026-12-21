@@ -39,29 +39,6 @@ a wheelhouse that also includes the Python 3.9 build dependencies.
 
 `run` accepts a PDF, a Pillow-readable image, or a directory of supported images (BMP, GIF, JPEG, PNG, TIFF, WebP). Images in a directory are processed in filename order, each in its own output subdirectory. Every document has a `document.md` and one `page-NNNN.json` per page or image frame. Use a fresh output directory when the inputs or page counts change.
 
-## Run it as a service
-
-One document in, page JSON or Markdown out. Same pipeline as the CLI, with an upload and page cap so a stranger cannot tie up the machine.
-
-```sh
-python -m pip install -e '.[serve]'
-indic-ocr serve --port 8000                     # --host 0.0.0.0 in a container, --max-pages 20 default
-curl -s -F file=@page.jpg -F lang=auto http://127.0.0.1:8000/ocr | jq '.pages[0].text'
-curl -s -F file=@scan.pdf -F output=markdown http://127.0.0.1:8000/ocr   # the document, warnings inline
-curl -s http://127.0.0.1:8000/health            # Tesseract version and language data
-```
-
-`/` serves a one-file upload form for trying it in a browser. `POST /ocr` takes `file` plus optional `lang` (`auto`, `hin+eng`, `eng`, `hin`), `output` (`json`, `markdown`), `autocontrast`, `preprocess`, `min_confidence` and `page_limit`; it answers 400 for a file type it cannot read, 413 over the upload cap, 422 for a bad parameter or an unreadable PDF. A page that fails the quality gate comes back with its warnings and is counted in `needs_review`.
-
-Docker:
-
-```sh
-docker build -t indic-ocr .
-docker run --rm -p 8000:8000 indic-ocr
-```
-
-The image installs Tesseract with the `hin` and `eng` data and runs as a non-root user.
-
 ## Hindi scoreboard (20 pages)
 
 All systems read the same 20 Hindi page images and are scored against the same reference text. Lower is better. CER is character error rate, WER is word error rate, both over the whole set (14,149 reference characters, 2,520 reference words).
