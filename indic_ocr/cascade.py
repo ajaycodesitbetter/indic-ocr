@@ -119,6 +119,18 @@ def _process(number, frame, regions, load_image, dpi, dpi_source, ocr, vlm,
                 "box": region.box, "kind": region.kind, "triage": region.status,
                 "triage_reason": region.reason, "attempts": attempts, "selected": chosen,
             })
+        # The second engine reads the page again, so it needs the raster before this block
+        # releases it. A rendered PDF page is closed on exit, which is why the copy happens here.
+        crosscheck_raster = None
+        if crosscheck is not None:
+            try:
+                crosscheck_raster = image()
+                if preprocess:
+                    # Line boxes refer to the straightened page, so crop from the same cleaned raster.
+                    crosscheck_raster = clean_scan(crosscheck_raster)
+                crosscheck_raster = crosscheck_raster.copy()
+            except Exception:
+                crosscheck_raster = None
 
     native_boxes = [line.box for line, region, chosen in outputs
                     if chosen["tier"] == 0 and region.status == "usable" and chosen["gate"]["passed"]]
@@ -140,20 +152,12 @@ def _process(number, frame, regions, load_image, dpi, dpi_source, ocr, vlm,
             "lines": result, "text": "\n".join(line["text"] for line in result),
             "regions": provenance}
     warnings = _warnings(result, provenance)
-    if crosscheck is not None:
-        try:
-            raster = image()
-            if preprocess:
-                # Line boxes refer to the straightened page, so crop from the same cleaned raster.
-                raster = clean_scan(raster)
-        except Exception:
-            raster = None
-        if raster is not None:
-            boxes = [Line(entry["text"], tuple(entry["box"]) if entry.get("box") else None) for entry in result]
-            verdict = crosscheck_page(raster, boxes, crosscheck)
-            page["crosscheck"] = {"agreement": verdict.agreement, "flagged": verdict.flagged}
-            if verdict.flagged:
-                warnings.append(f"a second engine disagrees with this page (agreement {verdict.agreement:.2f})")
+    if crosscheck_raster is not None:
+        boxes = [Line(entry["text"], tuple(entry["box"]) if entry.get("box") else None) for entry in result]
+        verdict = crosscheck_page(crosscheck_raster, boxes, crosscheck)
+        page["crosscheck"] = {"agreement": verdict.agreement, "flagged": verdict.flagged}
+        if verdict.flagged:
+            warnings.append(f"a second engine disagrees with this page (agreement {verdict.agreement:.2f})")
     if routing and routing.status == "failed":
         warnings.append(f"OCR step failed: {routing.error}")
     if warnings:
